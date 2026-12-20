@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="el">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>MoneyTrack — Πορτοφόλι Σπιτιού</title>
+  <link rel="manifest" href="manifest.json" />
+  <meta name="theme-color" content="#0f172a" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+  <!-- Οθόνη Login (100% Private) -->
+  <div id="login-screen" class="screen active">
+    <div class="login-card">
+      <div class="logo-circle">💰</div>
+      <h1>MoneyTrack</h1>
+      <p class="subtitle">Πορτοφόλι Σπιτιού (Private)</p>
+      <form id="login-form">
+        <input type="email" id="login-email" placeholder="Email" required autocomplete="email" />
+        <input type="password" id="login-password" placeholder="Κωδικός" required autocomplete="current-password" />
+        <button type="submit" class="btn-primary">Είσοδος</button>
+        <p id="login-error" class="error-text"></p>
+      </form>
+    </div>
+  </div>
+
+  <!-- Κύρια Εφαρμογή -->
+  <div id="app-screen" class="screen">
+    <!-- Top Header -->
+    <header class="app-header">
+      <div>
+        <h2>MoneyTrack</h2>
+        <span id="user-badge" class="badge">Φόρτωση...</span>
+      </div>
+      <div class="header-actions">
+        <button id="export-btn" class="icon-btn" title="Εξαγωγή Backup (JSON)">⬇️</button>
+        <button id="logout-btn" class="icon-btn" title="Έξοδος">🚪</button>
+      </div>
+    </header>
+
+    <!-- Περιεχόμενο Καρτελών -->
+    <main class="main-content">
+
+      <!-- 1. ΑΡΧΙΚΗ (DASHBOARD) -->
+      <section id="tab-home" class="tab-pane active">
+        <div class="hero-card">
+          <span class="label">Συνολική Περιουσία Σπιτιού</span>
+          <h1 id="total-net-worth">0,00 €</h1>
+          <div class="hero-split">
+            <div>
+              <small>Μετρητά & Revolut</small>
+              <strong id="total-cash">0,00 €</strong>
+            </div>
+            <div>
+              <small>Επενδύσεις</small>
+              <strong id="total-investments">0,00 €</strong>
+            </div>
+          </div>
+        </div>
+
+        <h3 class="section-title">Λογαριασμοί</h3>
+        <div class="accounts-grid">
+          <div class="acc-card" data-acc="me">
+            <span class="acc-name">👤 Εσύ</span>
+            <strong id="bal-me">0,00 €</strong>
+          </div>
+          <div class="acc-card" data-acc="konstantinos">
+            <span class="acc-name">👤 Κωνσταντίνος</span>
+            <strong id="bal-konstantinos">0,00 €</strong>
+          </div>
+          <div class="acc-card accent" data-acc="joint">
+            <span class="acc-name">🏦 Κοινός Κουμπαράς</span>
+            <strong id="bal-joint">0,00 €</strong>
+          </div>
+          <div class="acc-card revolut" data-acc="revolut">
+            <span class="acc-name">📈 Revolut Savings</span>
+            <strong id="bal-revolut">0,00 €</strong>
+          </div>
+        </div>
+
+        <h3 class="section-title">Σύνοψη Μήνα</h3>
+        <div class="summary-row">
+          <div class="sum-box income">
+            <span>Έσοδα</span>
+            <strong id="month-income">0,00 €</strong>
+          </div>
+          <div class="sum-box expense">
+            <span>Έξοδα</span>
+            <strong id="month-expense">0,00 €</strong>
+          </div>
+        </div>
+
+        <h3 class="section-title">Πρόσφατες Κινήσεις</h3>
+        <div id="recent-list" class="tx-list"></div>
+      </section>
+
+      <!-- 2. ΚΙΝΗΣΕΙΣ -->
+      <section id="tab-transactions" class="tab-pane">
+        <div class="filter-bar">
+          <select id="filter-account">
+            <option value="all">Όλοι οι λογαριασμοί</option>
+            <option value="me">Εσύ</option>
+            <option value="konstantinos">Κωνσταντίνος</option>
+            <option value="joint">Κοινός Κουμπαράς</option>
+            <option value="revolut">Revolut Savings</option>
+          </select>
+          <select id="filter-type">
+            <option value="all">Όλα τα είδη</option>
+            <option value="income">Έσοδα</option>
+            <option value="expense">Έξοδα</option>
+            <option value="transfer">Μεταφορές</option>
+          </select>
+        </div>
+        <div id="all-tx-list" class="tx-list"></div>
+      </section>
+
+      <!-- 3. ΠΑΓΙΑ -->
+      <section id="tab-recurring" class="tab-pane">
+        <div class="card-header-row">
+          <h3>Πάγια Έσοδα & Έξοδα</h3>
+          <button id="btn-add-recurring" class="btn-small">+ Νέο Πάγιο</button>
+        </div>
+        <button id="btn-apply-recurring" class="btn-primary full-width" style="margin-bottom: 14px;">
+          ⚡ Καταχώρηση όλων των παγίων του μήνα
+        </button>
+        <div id="recurring-list" class="tx-list"></div>
+      </section>
+
+      <!-- 4. ΕΠΕΝΔΥΣΕΙΣ -->
+      <section id="tab-investments" class="tab-pane">
+        <div class="sub-tabs">
+          <button class="sub-tab active" data-sub="portfolio">Χαρτοφυλάκιο (Τώρα)</button>
+          <button class="sub-tab" data-sub="passive">Έσοδα & Ιστορικό</button>
+        </div>
+
+        <!-- Υπο-καρτέλα 1: Χαρτοφυλάκιο -->
+        <div id="sub-portfolio" class="sub-pane active">
+          <div class="hero-card small-hero">
+            <span class="label">Τρέχουσα Αξία Χαρτοφυλακίου</span>
+            <h2 id="inv-current-val">0,00 €</h2>
+            <div class="hero-split">
+              <div>
+                <small>Κόστος Αγοράς</small>
+                <strong id="inv-cost-val">0,00 €</strong>
+              </div>
+              <div>
+                <small>Κέρδος / Ζημία (P&L)</small>
+                <strong id="inv-pnl-val">0,00 € (0%)</strong>
+              </div>
+            </div>
+          </div>
+          <div class="card-header-row">
+            <h3>Θέσεις</h3>
+            <div>
+              <button id="btn-refresh-prices" class="btn-small secondary">🔄 Crypto Live</button>
+              <button id="btn-add-asset" class="btn-small">+ Προσθήκη</button>
+            </div>
+          </div>
+          <div id="assets-list" class="tx-list"></div>
+        </div>
+
+        <!-- Υπο-καρτέλα 2: Έσοδα & Ιστορικό -->
+        <div id="sub-passive" class="sub-pane">
+          <div class="hero-card small-hero green-hero">
+            <span class="label">Συνολικό Παθητικό Εισόδημα</span>
+            <h2 id="passive-total">0,00 €</h2>
+            <p class="subtitle">Μερίσματα + Τόκοι Revolut + Κέρδη Πωλήσεων</p>
+          </div>
+          <div id="passive-breakdown" class="summary-row three-col">
+            <div class="sum-box"><span>Μερίσματα</span><strong id="sum-dividends">0€</strong></div>
+            <div class="sum-box"><span>Τόκοι Revolut</span><strong id="sum-revolut">0€</strong></div>
+            <div class="sum-box"><span>Πωλήσεις</span><strong id="sum-sales">0€</strong></div>
+          </div>
+          <h3 class="section-title">Ιστορικό Εσόδων από Επενδύσεις</h3>
+          <div id="passive-list" class="tx-list"></div>
+        </div>
+      </section>
+
+    </main>
+
+    <!-- Floating Add Button -->
+    <button id="fab-add" class="fab" title="Νέα Κίνηση">+</button>
+
+    <!-- Bottom Navigation -->
+    <nav class="bottom-nav">
+      <button class="nav-btn active" data-tab="tab-home"><span>🏠</span><small>Αρχική</small></button>
+      <button class="nav-btn" data-tab="tab-transactions"><span>📋</span><small>Κινήσεις</small></button>
+      <button class="nav-btn" data-tab="tab-recurring"><span>🔄</span><small>Πάγια</small></button>
+      <button class="nav-btn" data-tab="tab-investments"><span>📈</span><small>Επενδύσεις</small></button>
+    </nav>
+  </div>
+
+  <!-- Modal: Νέα Κίνηση -->
+  <div id="modal-tx" class="modal">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3>Νέα Κίνηση</h3>
+        <button class="close-modal" data-close="modal-tx">✕</button>
+      </div>
+      <form id="form-tx">
+        <div class="type-toggle">
+          <button type="button" class="t-btn active" data-type="expense">Έξοδο</button>
+          <button type="button" class="t-btn" data-type="income">Έσοδο</button>
+          <button type="button" class="t-btn" data-type="transfer">Μεταφορά</button>
+        </div>
+        <input type="hidden" id="tx-type" value="expense" />
+
+        <label>Ποσό (€)</label>
+        <input type="number" id="tx-amount" step="0.01" placeholder="0.00" required />
+
+        <div id="tx-account-wrapper">
+          <label>Λογαριασμός</label>
+          <select id="tx-account">
+            <option value="joint">🏦 Κοινός Κουμπαράς</option>
+            <option value="me">👤 Εσύ</option>
+            <option value="konstantinos">👤 Κωνσταντίνος</option>
+            <option value="revolut">📈 Revolut Savings</option>
+          </select>
+        </div>
+
+        <div id="tx-transfer-wrapper" style="display:none;">
+          <label>Από</label>
+          <select id="tx-from">
+            <option value="me">👤 Εσύ</option>
+            <option value="konstantinos">👤 Κωνσταντίνος</option>
+            <option value="joint">🏦 Κοινός Κουμπαράς</option>
+            <option value="revolut">📈 Revolut Savings</option>
+          </select>
+          <label>Προς</label>
+          <select id="tx-to">
+            <option value="joint">🏦 Κοινός Κουμπαράς</option>
+            <option value="revolut">📈 Revolut Savings</option>
+            <option value="me">👤 Εσύ</option>
+            <option value="konstantinos">👤 Κωνσταντίνος</option>
+          </select>
+        </div>
+
+        <div id="tx-category-wrapper">
+          <label>Κατηγορία</label>
+          <select id="tx-category"></select>
+        </div>
+
+        <label>Περιγραφή (προαιρετικό)</label>
+        <input type="text" id="tx-desc" placeholder="π.χ. Σούπερ μάρκετ, Μισθός..." />
+
+        <label>Ημερομηνία</label>
+        <input type="date" id="tx-date" required />
+
+        <button type="submit" class="btn-primary full-width">Αποθήκευση</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Νέο Πάγιο -->
+  <div id="modal-recurring" class="modal">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3>Νέο Πάγιο</h3>
+        <button class="close-modal" data-close="modal-recurring">✕</button>
+      </div>
+      <form id="form-recurring">
+        <label>Είδος</label>
+        <select id="rec-type">
+          <option value="expense">Πάγιο Έξοδο</option>
+          <option value="income">Πάγιο Έσοδο</option>
+        </select>
+        <label>Τίτλος</label>
+        <input type="text" id="rec-title" placeholder="π.χ. Ενοίκιο, Μισθός, Ίντερνετ" required />
+        <label>Ποσό (€)</label>
+        <input type="number" id="rec-amount" step="0.01" required />
+        <label>Λογαριασμός</label>
+        <select id="rec-account">
+          <option value="joint">🏦 Κοινός Κουμπαράς</option>
+          <option value="me">👤 Εσύ</option>
+          <option value="konstantinos">👤 Κωνσταντίνος</option>
+          <option value="revolut">📈 Revolut Savings</option>
+        </select>
+        <label>Κατηγορία</label>
+        <input type="text" id="rec-category" placeholder="π.χ. Σπίτι, Δουλειά" required />
+        <button type="submit" class="btn-primary full-width">Αποθήκευση Παγίου</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Προσθήκη Επένδυσης -->
+  <div id="modal-asset" class="modal">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3>Προσθήκη Επένδυσης</h3>
+        <button class="close-modal" data-close="modal-asset">✕</button>
+      </div>
+      <form id="form-asset">
+        <label>Αγορά</label>
+        <select id="asset-market">
+          <option value="EU ETF">Ευρωπαϊκό ETF</option>
+          <option value="GR">Ελληνική Μετοχή (Χ.Α.)</option>
+          <option value="US">Αμερικανική Μετοχή</option>
+          <option value="CRYPTO">Crypto (Live CoinGecko)</option>
+        </select>
+        <label>Ticker / Σύμβολο</label>
+        <input type="text" id="asset-ticker" placeholder="π.χ. VUAA.DE, OPAP.AT, bitcoin" required />
+        <small class="hint">Για Crypto γράψε το ID του CoinGecko (π.χ. bitcoin, ethereum, solana).</small>
+        <label>Τεμάχια</label>
+        <input type="number" id="asset-qty" step="any" required />
+        <label>Μέση Τιμή Αγοράς (€)</label>
+        <input type="number" id="asset-avg" step="any" required />
+        <label>Τρέχουσα Τιμή (€)</label>
+        <input type="number" id="asset-cur" step="any" required />
+        <label>Ιδιοκτησία</label>
+        <select id="asset-owner">
+          <option value="joint">Κοινό</option>
+          <option value="me">Εσύ</option>
+          <option value="konstantinos">Κωνσταντίνος</option>
+        </select>
+        <button type="submit" class="btn-primary full-width">Προσθήκη στο Χαρτοφυλάκιο</button>
+      </form>
+    </div>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
