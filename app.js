@@ -38,6 +38,7 @@ let state = {
   transactions: [],
   recurring: [],
   assets: [],
+  portfolioHistory: [],
   settings: {
     lastRecurringMonth: "",
     goalTitle: "Αποταμίευση",
@@ -53,7 +54,7 @@ let allocationChartInstance = null;
 let profitsChartInstance = null;
 let currentTab = "dashboard";
 
-// Normalizer: converts legacy English account names to Greek seamlessly
+// Μετατροπή παλιών αγγλικών ονομάτων σε ελληνικά
 const normalizeAccount = (acc) => {
   if (!acc) return "Κοινός Κουμπαράς";
   const low = String(acc).toLowerCase().trim();
@@ -120,12 +121,20 @@ function subscribeData() {
     renderBanner();
   });
 
-  // Reads from "assets" collection (matching existing Firebase records)
   onSnapshot(collection(db, "assets"), (snap) => {
     state.assets = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     renderInvestments();
     renderDashboard();
+    calculateProjection();
   });
+
+  onSnapshot(
+    query(collection(db, "portfolioHistory"), orderBy("date", "asc")),
+    (snap) => {
+      state.portfolioHistory = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      if (currentTab === "investments") renderCharts();
+    }
+  );
 
   onSnapshot(doc(db, "settings", "app"), (snap) => {
     if (snap.exists()) {
@@ -133,12 +142,33 @@ function subscribeData() {
     }
     syncSettingsInputs();
     renderAll();
+    calculateProjection();
   });
 }
 
 async function saveSettings(partial) {
   state.settings = { ...state.settings, ...partial };
   await setDoc(doc(db, "settings", "app"), state.settings, { merge: true });
+}
+
+async function recordPortfolioSnapshot() {
+  const today = todayISO();
+  const revTotal = Number(state.settings.revYouAmount || 0) + Number(state.settings.revKonAmount || 0);
+  const invTotal = state.assets.reduce(
+    (sum, i) => sum + Number(i.qty || 0) * Number(i.currentPrice ?? i.avgPrice ?? 0),
+    0
+  );
+  const invProfit = state.assets.reduce(
+    (sum, i) => sum + (Number(i.currentPrice ?? i.avgPrice ?? 0) - Number(i.avgPrice ?? 0)) * Number(i.qty || 0),
+    0
+  );
+  await setDoc(doc(db, "portfolioHistory", today), {
+    date: today,
+    totalValue: Number((revTotal + invTotal).toFixed(2)),
+    invValue: Number(invTotal.toFixed(2)),
+    revValue: Number(revTotal.toFixed(2)),
+    profit: Number(invProfit.toFixed(2))
+  }, { merge: true });
 }
 
 // Navigation
@@ -158,6 +188,7 @@ document.querySelectorAll(".nav-btn").forEach((btn) => {
 
     if (currentTab === "investments") {
       renderCharts();
+      calculateProjection();
     }
   });
 });
@@ -418,21 +449,23 @@ function syncSettingsInputs() {
   document.getElementById("rev-kon-monthly").textContent = fmtEUR((ka * (kapy / 100)) / 12);
 }
 
-document.getElementById("save-rev-you").addEventListener("click", () => {
-  saveSettings({
+document.getElementById("save-rev-you").addEventListener("click", async () => {
+  await saveSettings({
     revYouAmount: Number(document.getElementById("rev-you-amount").value || 0),
     revYouApy: Number(document.getElementById("rev-you-apy").value || 0)
   });
+  await recordPortfolioSnapshot();
 });
 
-document.getElementById("save-rev-kon").addEventListener("click", () => {
-  saveSettings({
+document.getElementById("save-rev-kon").addEventListener("click", async () => {
+  await saveSettings({
     revKonAmount: Number(document.getElementById("rev-kon-amount").value || 0),
     revKonApy: Number(document.getElementById("rev-kon-apy").value || 0)
   });
+  await recordPortfolioSnapshot();
 });
 
-// Investments (stored in "assets")
+// Investments
 document.getElementById("investment-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const avgPrice = Number(document.getElementById("inv-buy-price").value);
@@ -490,7 +523,7 @@ function renderInvestments() {
   if (currentTab === "investments") renderCharts();
 }
 
-// Refresh Prices
+// Refresh Prices & Save Snapshot
 document.getElementById("refresh-prices-btn").addEventListener("click", async () => {
   const btn = document.getElementById("refresh-prices-btn");
   btn.textContent = "Ενημέρωση...";
@@ -513,9 +546,10 @@ document.getElementById("refresh-prices-btn").addEventListener("click", async ()
         await updateDoc(doc(db, "assets", inv.id), { currentPrice: price });
       }
     } catch (err) {
-      console.error("Price fetch failed for", inv.ticker, err);
+      console.error("Αποτυχία ενημέρωσης τιμής για", inv.ticker, err);
     }
   }
+  await recordPortfolioSnapshot();
   btn.textContent = "🔄 Ανανέωση Τιμών";
 });
 
@@ -552,10 +586,11 @@ document.getElementById("sell-form").addEventListener("submit", async (e) => {
   });
 
   await deleteDoc(doc(db, "assets", activeSellInv.id));
+  await recordPortfolioSnapshot();
   sellModal.classList.add("hidden");
 });
 
-// Charts
+// Charts (Allocation + Line Chart for Portfolio History)
 function renderCharts() {
   const revTotal = Number(state.settings.revYouAmount || 0) + Number(state.settings.revKonAmount || 0);
   const stocksTotal = state.assets
@@ -586,27 +621,44 @@ function renderCharts() {
     }
   });
 
-  const monthly = {};
-  for (const tx of state.transactions) {
-    const ym = (tx.date || "").slice(0, 7);
-    if (!ym) continue;
-    monthly[ym] = (monthly[ym] || 0) + (tx.type === "income" ? Number(tx.amount) : -Number(tx.amount));
+  // Γραμμικό γράφημα εξέλιξης χαρτοφυλακίου στον χρόνο
+  const history = state.portfolioHistory || [];
+  let labels = history.map((h) => h.date);
+  let totalVals = history.map((h) => Number(h.totalValue || 0));
+  let profitVals = history.map((h) => Number(h.profit || 0));
+
+  if (!labels.length) {
+    labels = [todayISO()];
+    totalVals = [Number((revTotal + stocksTotal + cryptoTotal).toFixed(2))];
+    const curProfit = state.assets.reduce(
+      (sum, i) => sum + (Number(i.currentPrice ?? i.avgPrice ?? 0) - Number(i.avgPrice ?? 0)) * Number(i.qty || 0),
+      0
+    );
+    profitVals = [Number(curProfit.toFixed(2))];
   }
-  const labels = Object.keys(monthly).sort().slice(-6);
-  const vals = labels.map((k) => monthly[k]);
 
   const profCtx = document.getElementById("profitsChart").getContext("2d");
   if (profitsChartInstance) profitsChartInstance.destroy();
   profitsChartInstance = new Chart(profCtx, {
-    type: "bar",
+    type: "line",
     data: {
       labels,
       datasets: [
         {
-          label: "Καθαρό Αποτέλεσμα (€)",
-          data: vals,
-          backgroundColor: vals.map((v) => (v >= 0 ? "#22c55e" : "#ef4444")),
-          borderRadius: 6
+          label: "Συνολική Αξία (€)",
+          data: totalVals,
+          borderColor: "#38bdf8",
+          backgroundColor: "rgba(56, 189, 248, 0.15)",
+          tension: 0.3,
+          fill: true
+        },
+        {
+          label: "Κέρδος/Ζημιά Επενδύσεων (€)",
+          data: profitVals,
+          borderColor: "#22c55e",
+          backgroundColor: "rgba(34, 197, 94, 0.15)",
+          tension: 0.3,
+          fill: false
         }
       ]
     },
@@ -621,3 +673,31 @@ function renderCharts() {
     }
   });
 }
+
+// Υπολογιστής Πρόβλεψης Κέρδους (1, 3, 5 έτη)
+function calculateProjection() {
+  const revTotal = Number(state.settings.revYouAmount || 0) + Number(state.settings.revKonAmount || 0);
+  const invTotal = state.assets.reduce(
+    (s, i) => s + Number(i.qty || 0) * Number(i.currentPrice ?? i.avgPrice ?? 0),
+    0
+  );
+  const currentTotal = revTotal + invTotal;
+  const monthlyAdd = Number(document.getElementById("proj-monthly")?.value || 0);
+  const annualRate = Number(document.getElementById("proj-rate")?.value || 7) / 100;
+  const r = annualRate / 12;
+
+  const fv = (years) => {
+    const n = years * 12;
+    if (r === 0) return currentTotal + monthlyAdd * n;
+    return currentTotal * Math.pow(1 + r, n) + monthlyAdd * ((Math.pow(1 + r, n) - 1) / r);
+  };
+
+  const el1 = document.getElementById("proj-1y");
+  const el3 = document.getElementById("proj-3y");
+  const el5 = document.getElementById("proj-5y");
+  if (el1) el1.textContent = fmtEUR(fv(1));
+  if (el3) el3.textContent = fmtEUR(fv(3));
+  if (el5) el5.textContent = fmtEUR(fv(5));
+}
+
+document.getElementById("calc-proj-btn").addEventListener("click", calculateProjection);
