@@ -37,7 +37,7 @@ const db = getFirestore(app);
 let state = {
   transactions: [],
   recurring: [],
-  investments: [],
+  assets: [],
   settings: {
     lastRecurringMonth: "",
     goalTitle: "Αποταμίευση",
@@ -53,7 +53,16 @@ let allocationChartInstance = null;
 let profitsChartInstance = null;
 let currentTab = "dashboard";
 
-// Helpers
+// Normalizer: converts legacy English account names to Greek seamlessly
+const normalizeAccount = (acc) => {
+  if (!acc) return "Κοινός Κουμπαράς";
+  const low = String(acc).toLowerCase().trim();
+  if (low === "me" || low === "εσύ" || low === "εσυ") return "Εσύ";
+  if (low === "konstantinos" || low === "κωνσταντίνος" || low === "κωνσταντινος") return "Κωνσταντίνος";
+  if (low === "joint" || low === "κοινός κουμπαράς" || low === "κοινος κουμπαρας") return "Κοινός Κουμπαράς";
+  return acc;
+};
+
 const fmtEUR = (n) =>
   new Intl.NumberFormat("el-GR", { style: "currency", currency: "EUR" }).format(Number(n || 0));
 
@@ -111,8 +120,9 @@ function subscribeData() {
     renderBanner();
   });
 
-  onSnapshot(collection(db, "investments"), (snap) => {
-    state.investments = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  // Reads from "assets" collection (matching existing Firebase records)
+  onSnapshot(collection(db, "assets"), (snap) => {
+    state.assets = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     renderInvestments();
     renderDashboard();
   });
@@ -140,7 +150,6 @@ document.querySelectorAll(".nav-btn").forEach((btn) => {
     document.querySelectorAll(".tab-section").forEach((s) => s.classList.remove("active"));
     document.getElementById(`tab-${currentTab}`).classList.add("active");
 
-    // FAB only on Dashboard & Transactions
     if (currentTab === "dashboard" || currentTab === "transactions") {
       fabAdd.classList.remove("hidden");
     } else {
@@ -153,7 +162,6 @@ document.querySelectorAll(".nav-btn").forEach((btn) => {
   });
 });
 
-// Render All
 function renderAll() {
   renderDashboard();
   renderTransactions();
@@ -175,28 +183,29 @@ function renderBanner() {
 function renderDashboard() {
   const balances = {
     "Εσύ": 0,
-    "Konstantinos": 0,
+    "Κωνσταντίνος": 0,
     "Κοινός Κουμπαράς": 0
   };
 
   for (const tx of state.transactions) {
+    const acc = normalizeAccount(tx.account);
     const val = tx.type === "income" ? Number(tx.amount) : -Number(tx.amount);
-    if (balances[tx.account] !== undefined) {
-      balances[tx.account] += val;
+    if (balances[acc] !== undefined) {
+      balances[acc] += val;
     }
   }
 
   const revTotal = Number(state.settings.revYouAmount || 0) + Number(state.settings.revKonAmount || 0);
-  const invTotal = state.investments.reduce(
-    (sum, i) => sum + Number(i.qty || 0) * Number(i.currentPrice || i.buyPrice || 0),
+  const invTotal = state.assets.reduce(
+    (sum, i) => sum + Number(i.qty || 0) * Number(i.currentPrice ?? i.avgPrice ?? 0),
     0
   );
-  const cashTotal = balances["Εσύ"] + balances["Konstantinos"] + balances["Κοινός Κουμπαράς"];
+  const cashTotal = balances["Εσύ"] + balances["Κωνσταντίνος"] + balances["Κοινός Κουμπαράς"];
   const netWorth = cashTotal + revTotal + invTotal;
 
   document.getElementById("total-net-worth").textContent = fmtEUR(netWorth);
   document.getElementById("bal-you").textContent = fmtEUR(balances["Εσύ"]);
-  document.getElementById("bal-konstantinos").textContent = fmtEUR(balances["Konstantinos"]);
+  document.getElementById("bal-konstantinos").textContent = fmtEUR(balances["Κωνσταντίνος"]);
   document.getElementById("bal-shared").textContent = fmtEUR(balances["Κοινός Κουμπαράς"]);
 
   // Goal
@@ -207,9 +216,7 @@ function renderDashboard() {
   document.getElementById("goal-amount-display").textContent = `${fmtEUR(shared)} / ${fmtEUR(goalTarget)}`;
   document.getElementById("goal-progress-fill").style.width = `${pct}%`;
 
-  // Recent 5 transactions
-  const recent = state.transactions.slice(0, 5);
-  renderTxList(recent, "recent-transactions-list");
+  renderTxList(state.transactions.slice(0, 5), "recent-transactions-list");
 }
 
 function renderTransactions() {
@@ -234,13 +241,14 @@ function renderTxList(items, containerId) {
   }
   el.innerHTML = "";
   for (const tx of items) {
-    const tag = tx.type === "income" ? (tx.incomeSource || "Μετρητά") : (tx.category || "Άλλο");
+    const accLabel = normalizeAccount(tx.account);
+    const tag = tx.type === "income" ? (tx.incomeSource || tx.category || "Έσοδο") : (tx.category || "Άλλο");
     const row = document.createElement("div");
     row.className = "list-item";
     row.innerHTML = `
       <div class="item-main">
-        <div class="item-title">${tx.desc}</div>
-        <div class="item-sub">${tx.date} • ${tx.account} • ${tag}</div>
+        <div class="item-title">${tx.desc || tag}</div>
+        <div class="item-sub">${tx.date} • ${accLabel} • ${tag}</div>
       </div>
       <div class="item-right">
         <span class="${tx.type === "income" ? "amount-pos" : "amount-neg"}">
@@ -260,7 +268,7 @@ async function deleteTx(id) {
   await deleteDoc(doc(db, "transactions", id));
 }
 
-// Transaction Modal (Add / Edit)
+// Transaction Modal
 const txModal = document.getElementById("tx-modal");
 const txTypeEl = document.getElementById("tx-type");
 const incomeSourceGroup = document.getElementById("income-source-group");
@@ -282,10 +290,10 @@ function openTxModal(tx = null) {
   document.getElementById("tx-modal-title").textContent = tx ? "Επεξεργασία Κίνησης" : "Νέα Κίνηση";
   document.getElementById("tx-id").value = tx ? tx.id : "";
   document.getElementById("tx-type").value = tx ? tx.type : "expense";
-  document.getElementById("tx-account").value = tx ? tx.account : "Εσύ";
-  document.getElementById("tx-income-source").value = tx?.incomeSource || "Μετρητά";
+  document.getElementById("tx-account").value = tx ? normalizeAccount(tx.account) : "Εσύ";
+  document.getElementById("tx-income-source").value = tx?.incomeSource || "Μισθός";
   document.getElementById("tx-category").value = tx?.category || "Σούπερ Μάρκετ";
-  document.getElementById("tx-desc").value = tx ? tx.desc : "";
+  document.getElementById("tx-desc").value = tx ? (tx.desc || "") : "";
   document.getElementById("tx-amount").value = tx ? tx.amount : "";
   document.getElementById("tx-date").value = tx ? tx.date : todayISO();
   updateTxTypeFields();
@@ -333,7 +341,7 @@ document.getElementById("goal-form").addEventListener("submit", async (e) => {
   goalModal.classList.add("hidden");
 });
 
-// Recurring (Πάγια)
+// Recurring
 document.getElementById("recurring-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   await addDoc(collection(db, "recurring"), {
@@ -379,7 +387,7 @@ async function applyRecurringForMonth() {
     await addDoc(collection(db, "transactions"), {
       type: r.type,
       account: "Κοινός Κουμπαράς",
-      incomeSource: r.type === "income" ? "Μετρητά" : "",
+      incomeSource: r.type === "income" ? "Άλλο" : "",
       category: r.type === "expense" ? "Λογαριασμοί" : "",
       desc: r.title,
       amount: Number(r.amount),
@@ -424,41 +432,43 @@ document.getElementById("save-rev-kon").addEventListener("click", () => {
   });
 });
 
-// Investments
+// Investments (stored in "assets")
 document.getElementById("investment-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const buyPrice = Number(document.getElementById("inv-buy-price").value);
-  await addDoc(collection(db, "investments"), {
-    symbol: document.getElementById("inv-symbol").value.trim().toUpperCase(),
-    kind: document.getElementById("inv-kind").value,
+  const avgPrice = Number(document.getElementById("inv-buy-price").value);
+  await addDoc(collection(db, "assets"), {
+    ticker: document.getElementById("inv-symbol").value.trim().toUpperCase(),
+    market: document.getElementById("inv-kind").value,
+    owner: document.getElementById("inv-owner").value,
     qty: Number(document.getElementById("inv-qty").value),
-    buyPrice,
-    currentPrice: buyPrice
+    avgPrice,
+    currentPrice: avgPrice
   });
   e.target.reset();
 });
 
 function renderInvestments() {
   const el = document.getElementById("investments-list");
-  if (!state.investments.length) {
+  if (!state.assets.length) {
     el.innerHTML = `<div class="item-sub">Δεν υπάρχουν επενδύσεις.</div>`;
     if (currentTab === "investments") renderCharts();
     return;
   }
   el.innerHTML = "";
-  for (const inv of state.investments) {
+  for (const inv of state.assets) {
     const qty = Number(inv.qty || 0);
-    const cur = Number(inv.currentPrice || inv.buyPrice || 0);
-    const buy = Number(inv.buyPrice || 0);
+    const cur = Number(inv.currentPrice ?? inv.avgPrice ?? 0);
+    const buy = Number(inv.avgPrice ?? 0);
     const totalVal = qty * cur;
     const profit = (cur - buy) * qty;
+    const ownerLabel = normalizeAccount(inv.owner);
 
     const row = document.createElement("div");
     row.className = "list-item";
     row.innerHTML = `
       <div class="item-main">
-        <div class="item-title">${inv.symbol} (${inv.kind === "crypto" ? "Crypto" : "Stock/ETF"})</div>
-        <div class="item-sub">${qty} τεμ. • Αγορά: ${fmtEUR(buy)} • Τώρα: ${fmtEUR(cur)}</div>
+        <div class="item-title">${inv.ticker} • ${inv.market || "ETF"}</div>
+        <div class="item-sub">${ownerLabel} • ${qty} τεμ. • Αγορά: ${fmtEUR(buy)} • Τώρα: ${fmtEUR(cur)}</div>
       </div>
       <div class="item-right">
         <div style="text-align:right">
@@ -473,51 +483,51 @@ function renderInvestments() {
     `;
     row.querySelector(`[data-sell="${inv.id}"]`).addEventListener("click", () => openSellModal(inv));
     row.querySelector(`[data-del-inv="${inv.id}"]`).addEventListener("click", async () => {
-      await deleteDoc(doc(db, "investments", inv.id));
+      await deleteDoc(doc(db, "assets", inv.id));
     });
     el.appendChild(row);
   }
   if (currentTab === "investments") renderCharts();
 }
 
-// Refresh Prices (Twelve Data + CoinGecko)
+// Refresh Prices
 document.getElementById("refresh-prices-btn").addEventListener("click", async () => {
   const btn = document.getElementById("refresh-prices-btn");
   btn.textContent = "Ενημέρωση...";
-  for (const inv of state.investments) {
+  for (const inv of state.assets) {
     try {
       let price = null;
-      if (inv.kind === "crypto") {
-        const coinId = inv.symbol.toLowerCase();
+      if ((inv.market || "").toLowerCase() === "crypto") {
+        const coinId = (inv.ticker || "").toLowerCase();
         const res = await fetch(`https://api.coingecko.com/api/v3/simple/price?ids=${coinId}&vs_currencies=eur`);
         const data = await res.json();
         if (data[coinId]?.eur) price = Number(data[coinId].eur);
       } else {
         const res = await fetch(
-          `https://api.twelvedata.com/price?symbol=${encodeURIComponent(inv.symbol)}&apikey=${TWELVE_DATA_API_KEY}`
+          `https://api.twelvedata.com/price?symbol=${encodeURIComponent(inv.ticker)}&apikey=${TWELVE_DATA_API_KEY}`
         );
         const data = await res.json();
         if (data.price) price = Number(data.price);
       }
       if (price && !Number.isNaN(price)) {
-        await updateDoc(doc(db, "investments", inv.id), { currentPrice: price });
+        await updateDoc(doc(db, "assets", inv.id), { currentPrice: price });
       }
     } catch (err) {
-      console.error("Price fetch failed for", inv.symbol, err);
+      console.error("Price fetch failed for", inv.ticker, err);
     }
   }
   btn.textContent = "🔄 Ανανέωση Τιμών";
 });
 
-// Sell Investment Modal
+// Sell Modal
 const sellModal = document.getElementById("sell-modal");
 let activeSellInv = null;
 
 function openSellModal(inv) {
   activeSellInv = inv;
   document.getElementById("sell-inv-id").value = inv.id;
-  document.getElementById("sell-inv-label").textContent = `${inv.symbol} • ${inv.qty} τεμάχια`;
-  document.getElementById("sell-price").value = inv.currentPrice || inv.buyPrice || "";
+  document.getElementById("sell-inv-label").textContent = `${inv.ticker} • ${inv.qty} τεμάχια`;
+  document.getElementById("sell-price").value = inv.currentPrice ?? inv.avgPrice ?? "";
   sellModal.classList.remove("hidden");
 }
 
@@ -528,39 +538,39 @@ document.getElementById("sell-form").addEventListener("submit", async (e) => {
   if (!activeSellInv) return;
   const sellPrice = Number(document.getElementById("sell-price").value);
   const qty = Number(activeSellInv.qty || 0);
-  const profit = (sellPrice - Number(activeSellInv.buyPrice || 0)) * qty;
+  const profit = (sellPrice - Number(activeSellInv.avgPrice || 0)) * qty;
   const account = document.getElementById("sell-account").value;
 
   await addDoc(collection(db, "transactions"), {
     type: profit >= 0 ? "income" : "expense",
     account,
-    incomeSource: profit >= 0 ? "Bonus" : "",
+    incomeSource: profit >= 0 ? "Άλλο" : "",
     category: profit < 0 ? "Άλλο" : "",
-    desc: `Πώληση ${activeSellInv.symbol}`,
+    desc: `Πώληση ${activeSellInv.ticker}`,
     amount: Math.abs(profit),
     date: todayISO()
   });
 
-  await deleteDoc(doc(db, "investments", activeSellInv.id));
+  await deleteDoc(doc(db, "assets", activeSellInv.id));
   sellModal.classList.add("hidden");
 });
 
 // Charts
 function renderCharts() {
   const revTotal = Number(state.settings.revYouAmount || 0) + Number(state.settings.revKonAmount || 0);
-  const stocksTotal = state.investments
-    .filter((i) => i.kind === "stock")
-    .reduce((s, i) => s + Number(i.qty || 0) * Number(i.currentPrice || i.buyPrice || 0), 0);
-  const cryptoTotal = state.investments
-    .filter((i) => i.kind === "crypto")
-    .reduce((s, i) => s + Number(i.qty || 0) * Number(i.currentPrice || i.buyPrice || 0), 0);
+  const stocksTotal = state.assets
+    .filter((i) => (i.market || "").toLowerCase() !== "crypto")
+    .reduce((s, i) => s + Number(i.qty || 0) * Number(i.currentPrice ?? i.avgPrice ?? 0), 0);
+  const cryptoTotal = state.assets
+    .filter((i) => (i.market || "").toLowerCase() === "crypto")
+    .reduce((s, i) => s + Number(i.qty || 0) * Number(i.currentPrice ?? i.avgPrice ?? 0), 0);
 
   const allocCtx = document.getElementById("allocationChart").getContext("2d");
   if (allocationChartInstance) allocationChartInstance.destroy();
   allocationChartInstance = new Chart(allocCtx, {
     type: "doughnut",
     data: {
-      labels: ["Revolut", "Μετοχές/ETF", "Crypto"],
+      labels: ["Revolut", "Μετοχές/ETF", "Κρυπτονομίσματα"],
       datasets: [
         {
           data: [revTotal, stocksTotal, cryptoTotal],
@@ -576,7 +586,6 @@ function renderCharts() {
     }
   });
 
-  // Profits / Net Cashflow by Month
   const monthly = {};
   for (const tx of state.transactions) {
     const ym = (tx.date || "").slice(0, 7);
