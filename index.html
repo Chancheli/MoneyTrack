@@ -309,7 +309,7 @@
             </div>
           </div>
           <button id="calc-proj-btn" class="btn-primary" style="margin-top:10px;">Υπολογισμός Πρόβλεψης</button>
-          <div class="grid-3" style="margin-top:14px;">
+          <div style="display:grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap:10px; margin-top:14px;">
             <div class="revolut-box" style="text-align:center;">
               <div class="label">Σε 1 Έτος</div>
               <div id="proj-1y" class="value" style="font-size:1.1rem; margin-top:4px;">0,00 €</div>
@@ -334,7 +334,7 @@
               <div class="label">Σε 15 Έτη</div>
               <div id="proj-15y" class="value" style="font-size:1.1rem; margin-top:4px;">0,00 €</div>
             </div>
-            <div class="revolut-box" style="text-align:center; grid-column: span 3;">
+            <div class="revolut-box" style="text-align:center; grid-column: span 2;">
               <div class="label">Σε 20 Έτη</div>
               <div id="proj-20y" class="value" style="font-size:1.25rem; margin-top:4px;">0,00 €</div>
             </div>
@@ -515,6 +515,6 @@
     </div>
   </div>
 
-  <script type="module" src="app.js"></script>
+  <script type="module" src="app.js?v=2"></script>
 </body>
 </html>
