@@ -502,8 +502,20 @@ document.getElementById("tx-form").addEventListener("submit", async (e) => {
   txModal.classList.add("hidden");
 });
 
-// Receipt Scanning via Gemini API (με κλειδί από localStorage)
+// Receipt Scanning via Gemini API (με κλειδί από localStorage + ακριβές μήνυμα λάθους)
 const receiptInput = document.getElementById("receipt-input");
+
+document.getElementById("reset-api-key-btn")?.addEventListener("click", () => {
+  localStorage.removeItem("moneytrack_gemini_key");
+  const newKey = prompt("Επικόλλησε το νέο Gemini API Key σου (θα αποθηκευτεί μόνο σε αυτή τη συσκευή):");
+  if (newKey && newKey.trim()) {
+    localStorage.setItem("moneytrack_gemini_key", newKey.trim());
+    scanStatus.textContent = "✅ Το νέο API Key αποθηκεύτηκε.";
+  } else {
+    scanStatus.textContent = "Δεν αποθηκεύτηκε νέο API Key.";
+  }
+});
+
 document.getElementById("scan-receipt-btn").addEventListener("click", () => {
   const apiKey = getGeminiApiKey();
   if (!apiKey) {
@@ -561,7 +573,20 @@ receiptInput.addEventListener("change", async (e) => {
     );
 
     const json = await res.json();
+
+    if (!res.ok || json.error) {
+      const errMsg = json?.error?.message || `HTTP ${res.status}`;
+      console.error("Gemini API error:", json);
+      scanStatus.textContent = `❌ Σφάλμα Google API: ${errMsg}`;
+      return;
+    }
+
     const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+    if (!rawText) {
+      scanStatus.textContent = "❌ Δεν επέστρεψε κείμενο το Gemini API.";
+      return;
+    }
+
     const cleaned = rawText.replace(/```json|```/g, "").trim();
     const parsed = JSON.parse(cleaned);
 
@@ -577,7 +602,7 @@ receiptInput.addEventListener("change", async (e) => {
     scanStatus.textContent = "✅ Έγινε! Έλεγξε τα πεδία και πάτα Αποθήκευση.";
   } catch (err) {
     console.error("Receipt scan error:", err);
-    scanStatus.textContent = "Δεν μπόρεσε να διαβαστεί η απόδειξη. Δοκίμασε πιο καθαρή φωτογραφία.";
+    scanStatus.textContent = `❌ Σφάλμα: ${err.message || err}`;
   }
 });
 
@@ -1007,7 +1032,7 @@ function renderCharts() {
   });
 }
 
-// Υπολογιστής Πρόβλεψης Κέρδους (1, 3, 5 έτη)
+// Υπολογιστής Πρόβλεψης Κέρδους (1, 2, 3, 5, 10, 15, 20 έτη)
 function calculateProjection() {
   const revTotal = getRevolutTotalEUR();
   const depTotal = getDepositsTotalEUR();
@@ -1023,12 +1048,10 @@ function calculateProjection() {
     return currentTotal * Math.pow(1 + r, n) + monthlyAdd * ((Math.pow(1 + r, n) - 1) / r);
   };
 
-  const el1 = document.getElementById("proj-1y");
-  const el3 = document.getElementById("proj-3y");
-  const el5 = document.getElementById("proj-5y");
-  if (el1) el1.textContent = fmtEUR(fv(1));
-  if (el3) el3.textContent = fmtEUR(fv(3));
-  if (el5) el5.textContent = fmtEUR(fv(5));
+  for (const y of [1, 2, 3, 5, 10, 15, 20]) {
+    const el = document.getElementById(`proj-${y}y`);
+    if (el) el.textContent = fmtEUR(fv(y));
+  }
 }
 
 document.getElementById("calc-proj-btn").addEventListener("click", calculateProjection);
