@@ -46,7 +46,7 @@
 
         <div class="grid-3">
           <div class="card stat-card">
-            <div class="label">Εσύ</div>
+            <div class="label">Αϊσέα</div>
             <div id="bal-you" class="value">0,00 €</div>
           </div>
           <div class="card stat-card">
@@ -105,15 +105,23 @@
                 <input type="text" id="rec-title" required />
               </div>
               <div>
-                <label>Ποσό (€)</label>
+                <label>Ποσό</label>
                 <input type="number" step="0.01" id="rec-amount" required />
               </div>
             </div>
-            <label>Τύπος</label>
-            <select id="rec-type">
-              <option value="expense">Έξοδο</option>
-              <option value="income">Έσοδο</option>
-            </select>
+            <div class="form-row">
+              <div>
+                <label>Νόμισμα</label>
+                <select id="rec-currency" class="currency-select"></select>
+              </div>
+              <div>
+                <label>Τύπος</label>
+                <select id="rec-type">
+                  <option value="expense">Έξοδο</option>
+                  <option value="income">Έσοδο</option>
+                </select>
+              </div>
+            </div>
             <button type="submit" class="btn-primary">Προσθήκη</button>
           </form>
           <div id="recurring-list" class="list"></div>
@@ -122,17 +130,29 @@
 
       <!-- INVESTMENTS -->
       <section id="tab-investments" class="tab-section">
-        <!-- Revolut Savings -->
+        <!-- Revolut Savings (Multi-currency) -->
         <div class="card">
-          <h3>Revolut (Αποταμίευση & Τόκος)</h3>
+          <div class="card-header-row">
+            <h3>Revolut (Αποταμίευση & Τόκος)</h3>
+            <span id="fx-rate-badge" class="item-sub" style="font-size:0.75rem;">1 GBP ≈ 1,19 €</span>
+          </div>
           <div class="grid-2">
             <div class="revolut-box">
-              <h4>Εσύ</h4>
-              <label>Ποσό (€)</label>
-              <input type="number" step="0.01" id="rev-you-amount" />
+              <h4>Αϊσέα</h4>
+              <div class="form-row">
+                <div>
+                  <label>Ποσό</label>
+                  <input type="number" step="0.01" id="rev-you-amount" />
+                </div>
+                <div>
+                  <label>Νόμισμα</label>
+                  <select id="rev-you-currency" class="currency-select"></select>
+                </div>
+              </div>
               <label>Ετήσιο Επιτόκιο (%)</label>
               <input type="number" step="0.01" id="rev-you-apy" />
               <div class="rev-stats">
+                <div>Ισοδύναμο: <strong id="rev-you-eur">0,00 €</strong></div>
                 <div>Ημερήσιος: <strong id="rev-you-daily">0,00 €</strong></div>
                 <div>Μηνιαίος: <strong id="rev-you-monthly">0,00 €</strong></div>
               </div>
@@ -141,11 +161,20 @@
 
             <div class="revolut-box">
               <h4>Κωνσταντίνος</h4>
-              <label>Ποσό (€)</label>
-              <input type="number" step="0.01" id="rev-kon-amount" />
+              <div class="form-row">
+                <div>
+                  <label>Ποσό</label>
+                  <input type="number" step="0.01" id="rev-kon-amount" />
+                </div>
+                <div>
+                  <label>Νόμισμα</label>
+                  <select id="rev-kon-currency" class="currency-select"></select>
+                </div>
+              </div>
               <label>Ετήσιο Επιτόκιο (%)</label>
               <input type="number" step="0.01" id="rev-kon-apy" />
               <div class="rev-stats">
+                <div>Ισοδύναμο: <strong id="rev-kon-eur">0,00 €</strong></div>
                 <div>Ημερήσιος: <strong id="rev-kon-daily">0,00 €</strong></div>
                 <div>Μηνιαίος: <strong id="rev-kon-monthly">0,00 €</strong></div>
               </div>
@@ -154,11 +183,54 @@
           </div>
         </div>
 
+        <!-- Term Deposits (Προθεσμιακές) -->
+        <div class="card">
+          <h3>Προθεσμιακές Καταθέσεις</h3>
+          <form id="deposit-form" class="inv-form">
+            <div class="form-row">
+              <div>
+                <label>Τράπεζα</label>
+                <input type="text" id="dep-bank" required />
+              </div>
+              <div>
+                <label>Κάτοχος</label>
+                <select id="dep-owner">
+                  <option value="Κοινός Κουμπαράς">Κοινός Κουμπαράς</option>
+                  <option value="Αϊσέα">Αϊσέα</option>
+                  <option value="Κωνσταντίνος">Κωνσταντίνος</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-row">
+              <div>
+                <label>Ποσό</label>
+                <input type="number" step="0.01" id="dep-amount" required />
+              </div>
+              <div>
+                <label>Νόμισμα</label>
+                <select id="dep-currency" class="currency-select"></select>
+              </div>
+            </div>
+            <div class="form-row">
+              <div>
+                <label>Ετήσιο Επιτόκιο (%)</label>
+                <input type="number" step="0.01" id="dep-apy" required />
+              </div>
+              <div>
+                <label>Ημερομηνία Λήξης</label>
+                <input type="date" id="dep-maturity" required />
+              </div>
+            </div>
+            <button type="submit" class="btn-primary">Προσθήκη Προθεσμιακής</button>
+          </form>
+          <div id="deposits-list" class="list"></div>
+        </div>
+
         <!-- Portfolio -->
         <div class="card">
           <div class="card-header-row">
             <h3>Μετοχές / ETF / Κρυπτονομίσματα</h3>
-            <button id="refresh-prices-btn" class="btn-primary-sm">🔄 Ανανέωση Τιμών</button>
+            <button id="refresh-prices-btn" class="btn-primary-sm">🔄 Ανανέωση Τιμών & Ισοτιμιών</button>
           </div>
 
           <form id="investment-form" class="inv-form">
@@ -182,7 +254,7 @@
                 <label>Κάτοχος</label>
                 <select id="inv-owner">
                   <option value="Κοινός Κουμπαράς">Κοινός Κουμπαράς</option>
-                  <option value="Εσύ">Εσύ</option>
+                  <option value="Αϊσέα">Αϊσέα</option>
                   <option value="Κωνσταντίνος">Κωνσταντίνος</option>
                 </select>
               </div>
@@ -191,8 +263,16 @@
                 <input type="number" step="0.0001" id="inv-qty" required />
               </div>
             </div>
-            <label>Τιμή Αγοράς (€)</label>
-            <input type="number" step="0.01" id="inv-buy-price" required />
+            <div class="form-row">
+              <div>
+                <label>Τιμή Αγοράς</label>
+                <input type="number" step="0.01" id="inv-buy-price" required />
+              </div>
+              <div>
+                <label>Νόμισμα</label>
+                <select id="inv-currency" class="currency-select"></select>
+              </div>
+            </div>
             <button type="submit" class="btn-primary">Προσθήκη Επένδυσης</button>
           </form>
 
@@ -266,6 +346,16 @@
         <h3 id="tx-modal-title">Νέα Κίνηση</h3>
         <button id="tx-modal-close" class="btn-ghost-sm">Κλείσιμο</button>
       </div>
+
+      <!-- Receipt Scan Button -->
+      <div style="margin-bottom: 12px;">
+        <input type="file" id="receipt-input" accept="image/*" capture="environment" class="hidden" />
+        <button type="button" id="scan-receipt-btn" class="btn-small" style="width:100%;">
+          📷 Σάρωση Απόδειξης (Αυτόματη Συμπλήρωση)
+        </button>
+        <p id="scan-status" class="item-sub" style="margin-top:4px;"></p>
+      </div>
+
       <form id="tx-form">
         <input type="hidden" id="tx-id" />
         <label>Τύπος</label>
@@ -276,7 +366,7 @@
 
         <label>Λογαριασμός</label>
         <select id="tx-account">
-          <option value="Εσύ">Εσύ</option>
+          <option value="Αϊσέα">Αϊσέα</option>
           <option value="Κωνσταντίνος">Κωνσταντίνος</option>
           <option value="Κοινός Κουμπαράς">Κοινός Κουμπαράς</option>
         </select>
@@ -288,6 +378,7 @@
             <option value="Bonus">Bonus</option>
             <option value="Επίδομα">Επίδομα</option>
             <option value="Δώρο">Δώρο</option>
+            <option value="Τόκος Προθεσμιακής">Τόκος Προθεσμιακής</option>
             <option value="Μετρητά">Μετρητά</option>
             <option value="Άλλο">Άλλο</option>
           </select>
@@ -311,13 +402,54 @@
         <label>Περιγραφή</label>
         <input type="text" id="tx-desc" required />
 
-        <label>Ποσό (€)</label>
-        <input type="number" step="0.01" id="tx-amount" required />
+        <div class="form-row">
+          <div>
+            <label>Ποσό</label>
+            <input type="number" step="0.01" id="tx-amount" required />
+          </div>
+          <div>
+            <label>Νόμισμα</label>
+            <select id="tx-currency" class="currency-select"></select>
+          </div>
+        </div>
 
         <label>Ημερομηνία</label>
         <input type="date" id="tx-date" required />
 
         <button type="submit" class="btn-primary">Αποθήκευση</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- DEPOSIT INTEREST MODAL -->
+  <div id="interest-modal" class="modal hidden">
+    <div class="modal-content">
+      <div class="card-header-row">
+        <h3>+ Καταχώρηση Τόκου</h3>
+        <button id="interest-modal-close" class="btn-ghost-sm">Κλείσιμο</button>
+      </div>
+      <form id="interest-form">
+        <input type="hidden" id="int-dep-id" />
+        <p id="int-dep-label" class="subtitle"></p>
+        <div class="form-row">
+          <div>
+            <label>Ποσό Τόκου</label>
+            <input type="number" step="0.01" id="int-amount" required />
+          </div>
+          <div>
+            <label>Νόμισμα</label>
+            <select id="int-currency" class="currency-select"></select>
+          </div>
+        </div>
+        <label>Λογαριασμός κατάθεσης</label>
+        <select id="int-account">
+          <option value="Κοινός Κουμπαράς">Κοινός Κουμπαράς</option>
+          <option value="Αϊσέα">Αϊσέα</option>
+          <option value="Κωνσταντίνος">Κωνσταντίνος</option>
+        </select>
+        <label>Ημερομηνία</label>
+        <input type="date" id="int-date" required />
+        <button type="submit" class="btn-primary">Καταχώρηση ως Έσοδο</button>
       </form>
     </div>
   </div>
@@ -336,7 +468,7 @@
         <input type="number" step="0.01" id="sell-price" required />
         <label>Λογαριασμός κατάθεσης κέρδους</label>
         <select id="sell-account">
-          <option value="Εσύ">Εσύ</option>
+          <option value="Αϊσέα">Αϊσέα</option>
           <option value="Κωνσταντίνος">Κωνσταντίνος</option>
           <option value="Κοινός Κουμπαράς">Κοινός Κουμπαράς</option>
         </select>
