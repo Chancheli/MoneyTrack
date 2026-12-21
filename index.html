@@ -8,8 +8,8 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 </head>
 <body>
-  <!-- LOGIN VIEW -->
-  <div id="login-screen" class="login-screen">
+  <!-- LOGIN VIEW (κρυμμένο αρχικά για να μην αναβοσβήνει όταν είσαι ήδη συνδεδεμένη) -->
+  <div id="login-screen" class="login-screen hidden">
     <div class="login-card">
       <h1>MoneyTrack</h1>
       <p class="subtitle">Οικονομικά Σπιτιού</p>
@@ -295,7 +295,7 @@
           </div>
         </div>
 
-        <!-- Projection Calculator -->
+        <!-- Projection Calculator (1, 2, 3, 5, 10, 15, 20 έτη) -->
         <div class="card">
           <h3>Πρόβλεψη Κέρδους σε Βάθος Χρόνου</h3>
           <div class="form-row">
@@ -315,12 +315,28 @@
               <div id="proj-1y" class="value" style="font-size:1.1rem; margin-top:4px;">0,00 €</div>
             </div>
             <div class="revolut-box" style="text-align:center;">
+              <div class="label">Σε 2 Έτη</div>
+              <div id="proj-2y" class="value" style="font-size:1.1rem; margin-top:4px;">0,00 €</div>
+            </div>
+            <div class="revolut-box" style="text-align:center;">
               <div class="label">Σε 3 Έτη</div>
               <div id="proj-3y" class="value" style="font-size:1.1rem; margin-top:4px;">0,00 €</div>
             </div>
             <div class="revolut-box" style="text-align:center;">
               <div class="label">Σε 5 Έτη</div>
               <div id="proj-5y" class="value" style="font-size:1.1rem; margin-top:4px;">0,00 €</div>
+            </div>
+            <div class="revolut-box" style="text-align:center;">
+              <div class="label">Σε 10 Έτη</div>
+              <div id="proj-10y" class="value" style="font-size:1.1rem; margin-top:4px;">0,00 €</div>
+            </div>
+            <div class="revolut-box" style="text-align:center;">
+              <div class="label">Σε 15 Έτη</div>
+              <div id="proj-15y" class="value" style="font-size:1.1rem; margin-top:4px;">0,00 €</div>
+            </div>
+            <div class="revolut-box" style="text-align:center; grid-column: span 3;">
+              <div class="label">Σε 20 Έτη</div>
+              <div id="proj-20y" class="value" style="font-size:1.25rem; margin-top:4px;">0,00 €</div>
             </div>
           </div>
         </div>
@@ -347,13 +363,18 @@
         <button id="tx-modal-close" class="btn-ghost-sm">Κλείσιμο</button>
       </div>
 
-      <!-- Receipt Scan Button -->
+      <!-- Receipt Scan Button + Reset API Key Button -->
       <div style="margin-bottom: 12px;">
         <input type="file" id="receipt-input" accept="image/*" capture="environment" class="hidden" />
         <button type="button" id="scan-receipt-btn" class="btn-small" style="width:100%;">
           📷 Σάρωση Απόδειξης (Αυτόματη Συμπλήρωση)
         </button>
-        <p id="scan-status" class="item-sub" style="margin-top:4px;"></p>
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-top:4px; gap:8px;">
+          <p id="scan-status" class="item-sub" style="margin:0;"></p>
+          <button type="button" id="reset-api-key-btn" class="btn-ghost-sm" style="font-size:0.75rem; white-space:nowrap;">
+            🔑 Αλλαγή Key
+          </button>
+        </div>
       </div>
 
       <form id="tx-form">
