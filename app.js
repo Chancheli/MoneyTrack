@@ -29,23 +29,94 @@ const firebaseConfig = {
 
 const TWELVE_DATA_API_KEY = "05340a3104a24140b1c202e5e78e7f65";
 
+// Το Gemini API Key αποθηκεύεται ΜΟΝΟ τοπικά στη συσκευή (localStorage) και ποτέ στο GitHub
+function getGeminiApiKey() {
+  let key = localStorage.getItem("moneytrack_gemini_key");
+  if (!key) {
+    key = prompt("Επικόλλησε το Gemini API Key σου (θα αποθηκευτεί μόνο σε αυτή τη συσκευή):");
+    if (key && key.trim()) {
+      localStorage.setItem("moneytrack_gemini_key", key.trim());
+    } else {
+      return null;
+    }
+  }
+  return key.trim();
+}
+
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getFirestore(app);
+
+// Λίστα νομισμάτων: EUR, GBP, USD πρώτα και μετά τα υπόλοιπα
+const CURRENCY_LIST = [
+  { code: "EUR", label: "EUR (€)" },
+  { code: "GBP", label: "GBP (£)" },
+  { code: "USD", label: "USD ($)" },
+  { code: "CHF", label: "CHF (Fr)" },
+  { code: "CAD", label: "CAD ($)" },
+  { code: "AUD", label: "AUD ($)" },
+  { code: "JPY", label: "JPY (¥)" },
+  { code: "RON", label: "RON (lei)" },
+  { code: "PLN", label: "PLN (zł)" },
+  { code: "SEK", label: "SEK (kr)" },
+  { code: "NOK", label: "NOK (kr)" },
+  { code: "DKK", label: "DKK (kr)" },
+  { code: "BGN", label: "BGN (лв)" },
+  { code: "TRY", label: "TRY (₺)" },
+  { code: "CZK", label: "CZK (Kč)" },
+  { code: "HUF", label: "HUF (Ft)" }
+];
+
+function populateCurrencyDropdowns() {
+  document.querySelectorAll("select.currency-select").forEach((sel) => {
+    const current = sel.value;
+    sel.innerHTML = CURRENCY_LIST.map(
+      (c) => `<option value="${c.code}">${c.label}</option>`
+    ).join("");
+    if (current) {
+      sel.value = current;
+    } else if (sel.id === "rev-you-currency" || sel.id === "rev-kon-currency") {
+      sel.value = "GBP";
+    } else {
+      sel.value = "EUR";
+    }
+  });
+}
 
 // State
 let state = {
   transactions: [],
   recurring: [],
   assets: [],
+  deposits: [],
   portfolioHistory: [],
+  fxRates: {
+    EUR: 1,
+    GBP: 1.19,
+    USD: 0.92,
+    CHF: 1.04,
+    CAD: 0.67,
+    AUD: 0.60,
+    JPY: 0.006,
+    RON: 0.20,
+    PLN: 0.23,
+    SEK: 0.088,
+    NOK: 0.085,
+    DKK: 0.134,
+    BGN: 0.511,
+    TRY: 0.027,
+    CZK: 0.04,
+    HUF: 0.0025
+  },
   settings: {
     lastRecurringMonth: "",
     goalTitle: "Αποταμίευση",
     goalTarget: 1000,
     revYouAmount: 0,
+    revYouCurrency: "GBP",
     revYouApy: 0,
     revKonAmount: 0,
+    revKonCurrency: "GBP",
     revKonApy: 0
   }
 };
@@ -54,11 +125,11 @@ let allocationChartInstance = null;
 let profitsChartInstance = null;
 let currentTab = "dashboard";
 
-// Μετατροπή παλιών αγγλικών ονομάτων σε ελληνικά
+// Μετάφραση παλιών εγγραφών "Εσύ" / "me" σε "Αϊσέα"
 const normalizeAccount = (acc) => {
   if (!acc) return "Κοινός Κουμπαράς";
   const low = String(acc).toLowerCase().trim();
-  if (low === "me" || low === "εσύ" || low === "εσυ") return "Εσύ";
+  if (low === "me" || low === "εσύ" || low === "εσυ" || low === "αϊσέα" || low === "αισεα") return "Αϊσέα";
   if (low === "konstantinos" || low === "κωνσταντίνος" || low === "κωνσταντινος") return "Κωνσταντίνος";
   if (low === "joint" || low === "κοινός κουμπαράς" || low === "κοινος κουμπαρας") return "Κοινός Κουμπαράς";
   return acc;
@@ -67,12 +138,52 @@ const normalizeAccount = (acc) => {
 const fmtEUR = (n) =>
   new Intl.NumberFormat("el-GR", { style: "currency", currency: "EUR" }).format(Number(n || 0));
 
+const fmtCurrency = (n, curr = "EUR") => {
+  try {
+    return new Intl.NumberFormat("el-GR", { style: "currency", currency: curr }).format(Number(n || 0));
+  } catch {
+    return `${Number(n || 0).toFixed(2)} ${curr}`;
+  }
+};
+
+const toEUR = (amount, currency = "EUR") => {
+  const rate = state.fxRates[currency] ?? 1;
+  return Number(amount || 0) * rate;
+};
+
 const currentYearMonth = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 };
 
 const todayISO = () => new Date().toISOString().split("T")[0];
+
+// Live FX Rates (all supported currencies to EUR) via Frankfurter
+async function fetchFxRates() {
+  try {
+    const res = await fetch("https://api.frankfurter.app/latest?from=EUR");
+    const data = await res.json();
+    if (data?.rates) {
+      state.fxRates.EUR = 1;
+      for (const [code, ratePerEur] of Object.entries(data.rates)) {
+        if (ratePerEur > 0) {
+          state.fxRates[code] = 1 / Number(ratePerEur);
+        }
+      }
+    }
+  } catch (e) {
+    console.warn("FX rates fallback active", e);
+  }
+  const badge = document.getElementById("fx-rate-badge");
+  if (badge) {
+    badge.textContent = `1 GBP = ${state.fxRates.GBP.toFixed(2).replace(".", ",")} € • 1 USD = ${state.fxRates.USD.toFixed(2).replace(".", ",")} €`;
+  }
+  syncSettingsInputs();
+  renderAll();
+}
+
+// Init dropdowns on load
+populateCurrencyDropdowns();
 
 // DOM Refs
 const loginScreen = document.getElementById("login-screen");
@@ -98,6 +209,7 @@ onAuthStateChanged(auth, (user) => {
   if (user) {
     loginScreen.classList.add("hidden");
     appScreen.classList.remove("hidden");
+    fetchFxRates();
     subscribeData();
   } else {
     loginScreen.classList.remove("hidden");
@@ -128,6 +240,14 @@ function subscribeData() {
     calculateProjection();
   });
 
+  onSnapshot(collection(db, "deposits"), (snap) => {
+    state.deposits = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    renderDeposits();
+    renderDashboard();
+    if (currentTab === "investments") renderCharts();
+    calculateProjection();
+  });
+
   onSnapshot(
     query(collection(db, "portfolioHistory"), orderBy("date", "asc")),
     (snap) => {
@@ -151,22 +271,40 @@ async function saveSettings(partial) {
   await setDoc(doc(db, "settings", "app"), state.settings, { merge: true });
 }
 
+function getRevolutTotalEUR() {
+  const youEur = toEUR(state.settings.revYouAmount, state.settings.revYouCurrency || "GBP");
+  const konEur = toEUR(state.settings.revKonAmount, state.settings.revKonCurrency || "GBP");
+  return youEur + konEur;
+}
+
+function getDepositsTotalEUR() {
+  return state.deposits.reduce((sum, d) => sum + toEUR(d.amount, d.currency || "EUR"), 0);
+}
+
+function getAssetsTotalEUR() {
+  return state.assets.reduce((sum, i) => {
+    const curr = i.currency || "EUR";
+    const price = Number(i.currentPrice ?? i.avgPrice ?? 0);
+    return sum + toEUR(Number(i.qty || 0) * price, curr);
+  }, 0);
+}
+
 async function recordPortfolioSnapshot() {
   const today = todayISO();
-  const revTotal = Number(state.settings.revYouAmount || 0) + Number(state.settings.revKonAmount || 0);
-  const invTotal = state.assets.reduce(
-    (sum, i) => sum + Number(i.qty || 0) * Number(i.currentPrice ?? i.avgPrice ?? 0),
-    0
-  );
-  const invProfit = state.assets.reduce(
-    (sum, i) => sum + (Number(i.currentPrice ?? i.avgPrice ?? 0) - Number(i.avgPrice ?? 0)) * Number(i.qty || 0),
-    0
-  );
+  const revTotal = getRevolutTotalEUR();
+  const depTotal = getDepositsTotalEUR();
+  const invTotal = getAssetsTotalEUR();
+  const invProfit = state.assets.reduce((sum, i) => {
+    const curr = i.currency || "EUR";
+    const diff = (Number(i.currentPrice ?? i.avgPrice ?? 0) - Number(i.avgPrice ?? 0)) * Number(i.qty || 0);
+    return sum + toEUR(diff, curr);
+  }, 0);
   await setDoc(doc(db, "portfolioHistory", today), {
     date: today,
-    totalValue: Number((revTotal + invTotal).toFixed(2)),
+    totalValue: Number((revTotal + depTotal + invTotal).toFixed(2)),
     invValue: Number(invTotal.toFixed(2)),
     revValue: Number(revTotal.toFixed(2)),
+    depValue: Number(depTotal.toFixed(2)),
     profit: Number(invProfit.toFixed(2))
   }, { merge: true });
 }
@@ -197,6 +335,7 @@ function renderAll() {
   renderDashboard();
   renderTransactions();
   renderRecurring();
+  renderDeposits();
   renderInvestments();
   renderBanner();
 }
@@ -213,29 +352,28 @@ function renderBanner() {
 
 function renderDashboard() {
   const balances = {
-    "Εσύ": 0,
+    "Αϊσέα": 0,
     "Κωνσταντίνος": 0,
     "Κοινός Κουμπαράς": 0
   };
 
   for (const tx of state.transactions) {
     const acc = normalizeAccount(tx.account);
-    const val = tx.type === "income" ? Number(tx.amount) : -Number(tx.amount);
+    const eurAmount = toEUR(tx.amount, tx.currency || "EUR");
+    const val = tx.type === "income" ? eurAmount : -eurAmount;
     if (balances[acc] !== undefined) {
       balances[acc] += val;
     }
   }
 
-  const revTotal = Number(state.settings.revYouAmount || 0) + Number(state.settings.revKonAmount || 0);
-  const invTotal = state.assets.reduce(
-    (sum, i) => sum + Number(i.qty || 0) * Number(i.currentPrice ?? i.avgPrice ?? 0),
-    0
-  );
-  const cashTotal = balances["Εσύ"] + balances["Κωνσταντίνος"] + balances["Κοινός Κουμπαράς"];
-  const netWorth = cashTotal + revTotal + invTotal;
+  const revTotal = getRevolutTotalEUR();
+  const depTotal = getDepositsTotalEUR();
+  const invTotal = getAssetsTotalEUR();
+  const cashTotal = balances["Αϊσέα"] + balances["Κωνσταντίνος"] + balances["Κοινός Κουμπαράς"];
+  const netWorth = cashTotal + revTotal + depTotal + invTotal;
 
   document.getElementById("total-net-worth").textContent = fmtEUR(netWorth);
-  document.getElementById("bal-you").textContent = fmtEUR(balances["Εσύ"]);
+  document.getElementById("bal-you").textContent = fmtEUR(balances["Αϊσέα"]);
   document.getElementById("bal-konstantinos").textContent = fmtEUR(balances["Κωνσταντίνος"]);
   document.getElementById("bal-shared").textContent = fmtEUR(balances["Κοινός Κουμπαράς"]);
 
@@ -273,6 +411,8 @@ function renderTxList(items, containerId) {
   el.innerHTML = "";
   for (const tx of items) {
     const accLabel = normalizeAccount(tx.account);
+    const curr = tx.currency || "EUR";
+    const eurVal = toEUR(tx.amount, curr);
     const tag = tx.type === "income" ? (tx.incomeSource || tx.category || "Έσοδο") : (tx.category || "Άλλο");
     const row = document.createElement("div");
     row.className = "list-item";
@@ -282,9 +422,12 @@ function renderTxList(items, containerId) {
         <div class="item-sub">${tx.date} • ${accLabel} • ${tag}</div>
       </div>
       <div class="item-right">
-        <span class="${tx.type === "income" ? "amount-pos" : "amount-neg"}">
-          ${tx.type === "income" ? "+" : "-"}${fmtEUR(tx.amount)}
-        </span>
+        <div style="text-align:right">
+          <span class="${tx.type === "income" ? "amount-pos" : "amount-neg"}">
+            ${tx.type === "income" ? "+" : "-"}${fmtCurrency(tx.amount, curr)}
+          </span>
+          ${curr !== "EUR" ? `<div class="item-sub">(${fmtEUR(eurVal)})</div>` : ""}
+        </div>
         <button class="icon-btn" title="Επεξεργασία" data-edit="${tx.id}">✏️</button>
         <button class="icon-btn danger" title="Διαγραφή" data-del="${tx.id}">🗑️</button>
       </div>
@@ -304,6 +447,7 @@ const txModal = document.getElementById("tx-modal");
 const txTypeEl = document.getElementById("tx-type");
 const incomeSourceGroup = document.getElementById("income-source-group");
 const expenseCategoryGroup = document.getElementById("expense-category-group");
+const scanStatus = document.getElementById("scan-status");
 
 txTypeEl.addEventListener("change", updateTxTypeFields);
 
@@ -321,12 +465,14 @@ function openTxModal(tx = null) {
   document.getElementById("tx-modal-title").textContent = tx ? "Επεξεργασία Κίνησης" : "Νέα Κίνηση";
   document.getElementById("tx-id").value = tx ? tx.id : "";
   document.getElementById("tx-type").value = tx ? tx.type : "expense";
-  document.getElementById("tx-account").value = tx ? normalizeAccount(tx.account) : "Εσύ";
+  document.getElementById("tx-account").value = tx ? normalizeAccount(tx.account) : "Αϊσέα";
   document.getElementById("tx-income-source").value = tx?.incomeSource || "Μισθός";
   document.getElementById("tx-category").value = tx?.category || "Σούπερ Μάρκετ";
   document.getElementById("tx-desc").value = tx ? (tx.desc || "") : "";
   document.getElementById("tx-amount").value = tx ? tx.amount : "";
+  document.getElementById("tx-currency").value = tx?.currency || "EUR";
   document.getElementById("tx-date").value = tx ? tx.date : todayISO();
+  scanStatus.textContent = "";
   updateTxTypeFields();
   txModal.classList.remove("hidden");
 }
@@ -345,6 +491,7 @@ document.getElementById("tx-form").addEventListener("submit", async (e) => {
     category: type === "expense" ? document.getElementById("tx-category").value : "",
     desc: document.getElementById("tx-desc").value.trim(),
     amount: Number(document.getElementById("tx-amount").value),
+    currency: document.getElementById("tx-currency").value,
     date: document.getElementById("tx-date").value
   };
   if (id) {
@@ -353,6 +500,85 @@ document.getElementById("tx-form").addEventListener("submit", async (e) => {
     await addDoc(collection(db, "transactions"), data);
   }
   txModal.classList.add("hidden");
+});
+
+// Receipt Scanning via Gemini API (με κλειδί από localStorage)
+const receiptInput = document.getElementById("receipt-input");
+document.getElementById("scan-receipt-btn").addEventListener("click", () => {
+  const apiKey = getGeminiApiKey();
+  if (!apiKey) {
+    scanStatus.textContent = "Δεν δόθηκε API Key. Η σάρωση ακυρώθηκε.";
+    return;
+  }
+  receiptInput.value = "";
+  receiptInput.click();
+});
+
+receiptInput.addEventListener("change", async (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+
+  const apiKey = getGeminiApiKey();
+  if (!apiKey) {
+    scanStatus.textContent = "Δεν δόθηκε API Key. Η σάρωση ακυρώθηκε.";
+    return;
+  }
+
+  scanStatus.textContent = "Ανάλυση απόδειξης...";
+
+  try {
+    const base64 = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result).split(",")[1]);
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+
+    const prompt = `Διάβασε αυτή την απόδειξη και επέστρεψε ΜΟΝΟ ένα έγκυρο JSON object (χωρίς markdown) με τα εξής 4 πεδία:
+{
+  "amount": αριθμός (συνολικό ποσό, π.χ. 24.50),
+  "currency": "EUR" ή "GBP" ή "USD" κ.λπ. (κωδικός 3 γραμμάτων),
+  "date": "YYYY-MM-DD",
+  "category": μία από τις: "Δάνειο Σπιτιού", "Σούπερ Μάρκετ", "Λογαριασμοί", "Missu", "Μετακινήσεις", "Διασκέδαση", "Υγεία", "Αγορές", "Άλλο"
+}`;
+
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [
+            {
+              parts: [
+                { text: prompt },
+                { inline_data: { mime_type: file.type || "image/jpeg", data: base64 } }
+              ]
+            }
+          ]
+        })
+      }
+    );
+
+    const json = await res.json();
+    const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+    const cleaned = rawText.replace(/```json|```/g, "").trim();
+    const parsed = JSON.parse(cleaned);
+
+    document.getElementById("tx-type").value = "expense";
+    updateTxTypeFields();
+    if (parsed.amount) document.getElementById("tx-amount").value = Number(parsed.amount);
+    if (parsed.currency) document.getElementById("tx-currency").value = parsed.currency;
+    if (parsed.date) document.getElementById("tx-date").value = parsed.date;
+    if (parsed.category) document.getElementById("tx-category").value = parsed.category;
+    if (!document.getElementById("tx-desc").value) {
+      document.getElementById("tx-desc").value = parsed.category || "Απόδειξη";
+    }
+    scanStatus.textContent = "✅ Έγινε! Έλεγξε τα πεδία και πάτα Αποθήκευση.";
+  } catch (err) {
+    console.error("Receipt scan error:", err);
+    scanStatus.textContent = "Δεν μπόρεσε να διαβαστεί η απόδειξη. Δοκίμασε πιο καθαρή φωτογραφία.";
+  }
 });
 
 // Goal Modal
@@ -378,9 +604,11 @@ document.getElementById("recurring-form").addEventListener("submit", async (e) =
   await addDoc(collection(db, "recurring"), {
     title: document.getElementById("rec-title").value.trim(),
     amount: Number(document.getElementById("rec-amount").value),
+    currency: document.getElementById("rec-currency").value,
     type: document.getElementById("rec-type").value
   });
   e.target.reset();
+  document.getElementById("rec-currency").value = "EUR";
 });
 
 function renderRecurring() {
@@ -391,6 +619,7 @@ function renderRecurring() {
   }
   el.innerHTML = "";
   for (const r of state.recurring) {
+    const curr = r.currency || "EUR";
     const row = document.createElement("div");
     row.className = "list-item";
     row.innerHTML = `
@@ -399,7 +628,7 @@ function renderRecurring() {
       </div>
       <div class="item-right">
         <span class="${r.type === "income" ? "amount-pos" : "amount-neg"}">
-          ${r.type === "income" ? "+" : "-"}${fmtEUR(r.amount)}
+          ${r.type === "income" ? "+" : "-"}${fmtCurrency(r.amount, curr)}
         </span>
         <button class="icon-btn danger" data-del-rec="${r.id}">🗑️</button>
       </div>
@@ -422,6 +651,7 @@ async function applyRecurringForMonth() {
       category: r.type === "expense" ? "Λογαριασμοί" : "",
       desc: r.title,
       amount: Number(r.amount),
+      currency: r.currency || "EUR",
       date
     });
   }
@@ -431,27 +661,37 @@ async function applyRecurringForMonth() {
 document.getElementById("apply-recurring-btn").addEventListener("click", applyRecurringForMonth);
 document.getElementById("banner-apply-btn").addEventListener("click", applyRecurringForMonth);
 
-// Revolut Savings
+// Revolut Savings (Multi-currency)
 function syncSettingsInputs() {
   const ya = Number(state.settings.revYouAmount || 0);
+  const yc = state.settings.revYouCurrency || "GBP";
   const yapy = Number(state.settings.revYouApy || 0);
+  const youEur = toEUR(ya, yc);
+
   const ka = Number(state.settings.revKonAmount || 0);
+  const kc = state.settings.revKonCurrency || "GBP";
   const kapy = Number(state.settings.revKonApy || 0);
+  const konEur = toEUR(ka, kc);
 
   document.getElementById("rev-you-amount").value = ya;
+  document.getElementById("rev-you-currency").value = yc;
   document.getElementById("rev-you-apy").value = yapy;
-  document.getElementById("rev-you-daily").textContent = fmtEUR((ya * (yapy / 100)) / 365);
-  document.getElementById("rev-you-monthly").textContent = fmtEUR((ya * (yapy / 100)) / 12);
+  document.getElementById("rev-you-eur").textContent = fmtEUR(youEur);
+  document.getElementById("rev-you-daily").textContent = fmtEUR((youEur * (yapy / 100)) / 365);
+  document.getElementById("rev-you-monthly").textContent = fmtEUR((youEur * (yapy / 100)) / 12);
 
   document.getElementById("rev-kon-amount").value = ka;
+  document.getElementById("rev-kon-currency").value = kc;
   document.getElementById("rev-kon-apy").value = kapy;
-  document.getElementById("rev-kon-daily").textContent = fmtEUR((ka * (kapy / 100)) / 365);
-  document.getElementById("rev-kon-monthly").textContent = fmtEUR((ka * (kapy / 100)) / 12);
+  document.getElementById("rev-kon-eur").textContent = fmtEUR(konEur);
+  document.getElementById("rev-kon-daily").textContent = fmtEUR((konEur * (kapy / 100)) / 365);
+  document.getElementById("rev-kon-monthly").textContent = fmtEUR((konEur * (kapy / 100)) / 12);
 }
 
 document.getElementById("save-rev-you").addEventListener("click", async () => {
   await saveSettings({
     revYouAmount: Number(document.getElementById("rev-you-amount").value || 0),
+    revYouCurrency: document.getElementById("rev-you-currency").value,
     revYouApy: Number(document.getElementById("rev-you-apy").value || 0)
   });
   await recordPortfolioSnapshot();
@@ -460,9 +700,96 @@ document.getElementById("save-rev-you").addEventListener("click", async () => {
 document.getElementById("save-rev-kon").addEventListener("click", async () => {
   await saveSettings({
     revKonAmount: Number(document.getElementById("rev-kon-amount").value || 0),
+    revKonCurrency: document.getElementById("rev-kon-currency").value,
     revKonApy: Number(document.getElementById("rev-kon-apy").value || 0)
   });
   await recordPortfolioSnapshot();
+});
+
+// Term Deposits (Προθεσμιακές Καταθέσεις)
+document.getElementById("deposit-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  await addDoc(collection(db, "deposits"), {
+    bank: document.getElementById("dep-bank").value.trim(),
+    owner: document.getElementById("dep-owner").value,
+    amount: Number(document.getElementById("dep-amount").value),
+    currency: document.getElementById("dep-currency").value,
+    apy: Number(document.getElementById("dep-apy").value),
+    maturityDate: document.getElementById("dep-maturity").value
+  });
+  e.target.reset();
+  document.getElementById("dep-currency").value = "EUR";
+  await recordPortfolioSnapshot();
+});
+
+function renderDeposits() {
+  const el = document.getElementById("deposits-list");
+  if (!el) return;
+  if (!state.deposits.length) {
+    el.innerHTML = `<div class="item-sub">Δεν υπάρχουν προθεσμιακές καταθέσεις.</div>`;
+    return;
+  }
+  el.innerHTML = "";
+  for (const d of state.deposits) {
+    const curr = d.currency || "EUR";
+    const eurVal = toEUR(d.amount, curr);
+    const ownerLabel = normalizeAccount(d.owner);
+
+    const row = document.createElement("div");
+    row.className = "list-item";
+    row.innerHTML = `
+      <div class="item-main">
+        <div class="item-title">${d.bank} • ${d.apy}% ετήσιο</div>
+        <div class="item-sub">${ownerLabel} • Λήξη: ${d.maturityDate}</div>
+      </div>
+      <div class="item-right">
+        <div style="text-align:right">
+          <div><strong>${fmtCurrency(d.amount, curr)}</strong></div>
+          ${curr !== "EUR" ? `<div class="item-sub">(${fmtEUR(eurVal)})</div>` : ""}
+        </div>
+        <button class="btn-small" data-int-dep="${d.id}">+ Καταχώρηση Τόκου</button>
+        <button class="icon-btn danger" data-del-dep="${d.id}">🗑️</button>
+      </div>
+    `;
+    row.querySelector(`[data-int-dep="${d.id}"]`).addEventListener("click", () => openInterestModal(d));
+    row.querySelector(`[data-del-dep="${d.id}"]`).addEventListener("click", async () => {
+      await deleteDoc(doc(db, "deposits", d.id));
+    });
+    el.appendChild(row);
+  }
+}
+
+// Deposit Interest Modal
+const interestModal = document.getElementById("interest-modal");
+let activeDeposit = null;
+
+function openInterestModal(dep) {
+  activeDeposit = dep;
+  document.getElementById("int-dep-id").value = dep.id;
+  document.getElementById("int-dep-label").textContent = `${dep.bank} • ${normalizeAccount(dep.owner)}`;
+  document.getElementById("int-amount").value = "";
+  document.getElementById("int-currency").value = dep.currency || "EUR";
+  document.getElementById("int-account").value = normalizeAccount(dep.owner);
+  document.getElementById("int-date").value = todayISO();
+  interestModal.classList.remove("hidden");
+}
+
+document.getElementById("interest-modal-close").addEventListener("click", () => interestModal.classList.add("hidden"));
+
+document.getElementById("interest-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!activeDeposit) return;
+  await addDoc(collection(db, "transactions"), {
+    type: "income",
+    account: document.getElementById("int-account").value,
+    incomeSource: "Τόκος Προθεσμιακής",
+    category: "",
+    desc: `Τόκος Προθεσμιακής (${activeDeposit.bank})`,
+    amount: Number(document.getElementById("int-amount").value),
+    currency: document.getElementById("int-currency").value,
+    date: document.getElementById("int-date").value
+  });
+  interestModal.classList.add("hidden");
 });
 
 // Investments
@@ -475,9 +802,11 @@ document.getElementById("investment-form").addEventListener("submit", async (e) 
     owner: document.getElementById("inv-owner").value,
     qty: Number(document.getElementById("inv-qty").value),
     avgPrice,
-    currentPrice: avgPrice
+    currentPrice: avgPrice,
+    currency: document.getElementById("inv-currency").value
   });
   e.target.reset();
+  document.getElementById("inv-currency").value = "EUR";
 });
 
 function renderInvestments() {
@@ -490,9 +819,11 @@ function renderInvestments() {
   el.innerHTML = "";
   for (const inv of state.assets) {
     const qty = Number(inv.qty || 0);
+    const curr = inv.currency || "EUR";
     const cur = Number(inv.currentPrice ?? inv.avgPrice ?? 0);
     const buy = Number(inv.avgPrice ?? 0);
     const totalVal = qty * cur;
+    const totalValEur = toEUR(totalVal, curr);
     const profit = (cur - buy) * qty;
     const ownerLabel = normalizeAccount(inv.owner);
 
@@ -501,13 +832,13 @@ function renderInvestments() {
     row.innerHTML = `
       <div class="item-main">
         <div class="item-title">${inv.ticker} • ${inv.market || "ETF"}</div>
-        <div class="item-sub">${ownerLabel} • ${qty} τεμ. • Αγορά: ${fmtEUR(buy)} • Τώρα: ${fmtEUR(cur)}</div>
+        <div class="item-sub">${ownerLabel} • ${qty} τεμ. • Αγορά: ${fmtCurrency(buy, curr)} • Τώρα: ${fmtCurrency(cur, curr)}</div>
       </div>
       <div class="item-right">
         <div style="text-align:right">
-          <div><strong>${fmtEUR(totalVal)}</strong></div>
+          <div><strong>${fmtCurrency(totalVal, curr)}</strong>${curr !== "EUR" ? ` <span class="item-sub">(${fmtEUR(totalValEur)})</span>` : ""}</div>
           <div class="${profit >= 0 ? "amount-pos" : "amount-neg"}" style="font-size:0.8rem">
-            ${profit >= 0 ? "+" : ""}${fmtEUR(profit)}
+            ${profit >= 0 ? "+" : ""}${fmtCurrency(profit, curr)}
           </div>
         </div>
         <button class="btn-small" data-sell="${inv.id}">Πώληση</button>
@@ -523,10 +854,11 @@ function renderInvestments() {
   if (currentTab === "investments") renderCharts();
 }
 
-// Refresh Prices & Save Snapshot
+// Refresh Prices & FX Rates & Save Snapshot
 document.getElementById("refresh-prices-btn").addEventListener("click", async () => {
   const btn = document.getElementById("refresh-prices-btn");
   btn.textContent = "Ενημέρωση...";
+  await fetchFxRates();
   for (const inv of state.assets) {
     try {
       let price = null;
@@ -550,7 +882,7 @@ document.getElementById("refresh-prices-btn").addEventListener("click", async ()
     }
   }
   await recordPortfolioSnapshot();
-  btn.textContent = "🔄 Ανανέωση Τιμών";
+  btn.textContent = "🔄 Ανανέωση Τιμών & Ισοτιμιών";
 });
 
 // Sell Modal
@@ -582,6 +914,7 @@ document.getElementById("sell-form").addEventListener("submit", async (e) => {
     category: profit < 0 ? "Άλλο" : "",
     desc: `Πώληση ${activeSellInv.ticker}`,
     amount: Math.abs(profit),
+    currency: activeSellInv.currency || "EUR",
     date: todayISO()
   });
 
@@ -590,26 +923,27 @@ document.getElementById("sell-form").addEventListener("submit", async (e) => {
   sellModal.classList.add("hidden");
 });
 
-// Charts (Allocation + Line Chart for Portfolio History)
+// Charts
 function renderCharts() {
-  const revTotal = Number(state.settings.revYouAmount || 0) + Number(state.settings.revKonAmount || 0);
+  const revTotal = getRevolutTotalEUR();
+  const depTotal = getDepositsTotalEUR();
   const stocksTotal = state.assets
     .filter((i) => (i.market || "").toLowerCase() !== "crypto")
-    .reduce((s, i) => s + Number(i.qty || 0) * Number(i.currentPrice ?? i.avgPrice ?? 0), 0);
+    .reduce((s, i) => s + toEUR(Number(i.qty || 0) * Number(i.currentPrice ?? i.avgPrice ?? 0), i.currency || "EUR"), 0);
   const cryptoTotal = state.assets
     .filter((i) => (i.market || "").toLowerCase() === "crypto")
-    .reduce((s, i) => s + Number(i.qty || 0) * Number(i.currentPrice ?? i.avgPrice ?? 0), 0);
+    .reduce((s, i) => s + toEUR(Number(i.qty || 0) * Number(i.currentPrice ?? i.avgPrice ?? 0), i.currency || "EUR"), 0);
 
   const allocCtx = document.getElementById("allocationChart").getContext("2d");
   if (allocationChartInstance) allocationChartInstance.destroy();
   allocationChartInstance = new Chart(allocCtx, {
     type: "doughnut",
     data: {
-      labels: ["Revolut", "Μετοχές/ETF", "Κρυπτονομίσματα"],
+      labels: ["Revolut", "Προθεσμιακές", "Μετοχές/ETF", "Κρυπτονομίσματα"],
       datasets: [
         {
-          data: [revTotal, stocksTotal, cryptoTotal],
-          backgroundColor: ["#38bdf8", "#22c55e", "#f59e0b"],
+          data: [revTotal, depTotal, stocksTotal, cryptoTotal],
+          backgroundColor: ["#38bdf8", "#a855f7", "#22c55e", "#f59e0b"],
           borderWidth: 0
         }
       ]
@@ -621,7 +955,6 @@ function renderCharts() {
     }
   });
 
-  // Γραμμικό γράφημα εξέλιξης χαρτοφυλακίου στον χρόνο
   const history = state.portfolioHistory || [];
   let labels = history.map((h) => h.date);
   let totalVals = history.map((h) => Number(h.totalValue || 0));
@@ -629,9 +962,9 @@ function renderCharts() {
 
   if (!labels.length) {
     labels = [todayISO()];
-    totalVals = [Number((revTotal + stocksTotal + cryptoTotal).toFixed(2))];
+    totalVals = [Number((revTotal + depTotal + stocksTotal + cryptoTotal).toFixed(2))];
     const curProfit = state.assets.reduce(
-      (sum, i) => sum + (Number(i.currentPrice ?? i.avgPrice ?? 0) - Number(i.avgPrice ?? 0)) * Number(i.qty || 0),
+      (sum, i) => sum + toEUR((Number(i.currentPrice ?? i.avgPrice ?? 0) - Number(i.avgPrice ?? 0)) * Number(i.qty || 0), i.currency || "EUR"),
       0
     );
     profitVals = [Number(curProfit.toFixed(2))];
@@ -676,12 +1009,10 @@ function renderCharts() {
 
 // Υπολογιστής Πρόβλεψης Κέρδους (1, 3, 5 έτη)
 function calculateProjection() {
-  const revTotal = Number(state.settings.revYouAmount || 0) + Number(state.settings.revKonAmount || 0);
-  const invTotal = state.assets.reduce(
-    (s, i) => s + Number(i.qty || 0) * Number(i.currentPrice ?? i.avgPrice ?? 0),
-    0
-  );
-  const currentTotal = revTotal + invTotal;
+  const revTotal = getRevolutTotalEUR();
+  const depTotal = getDepositsTotalEUR();
+  const invTotal = getAssetsTotalEUR();
+  const currentTotal = revTotal + depTotal + invTotal;
   const monthlyAdd = Number(document.getElementById("proj-monthly")?.value || 0);
   const annualRate = Number(document.getElementById("proj-rate")?.value || 7) / 100;
   const r = annualRate / 12;
